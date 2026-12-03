@@ -2,6 +2,8 @@
 
 > **Fork note.** This fork carries OneDrive (personal, App Folder) fixes on top of upstream 0.5.25, which has had no release since 2024:
 > upstream PR #1186 (auth callback routing, surfaced errors, token lifetime, first-connect 400) and `request()` to `requestUrl()` for OneDrive (upstream #1170).
+> Also: empty notes are no longer deleted after OneDrive skips them (#989, #934); rejected uploads and downloads now fail instead of being recorded as synced (#1049); 429/503 responses are retried with `Retry-After` (#912, #1121); names with `" * : < > ? \ |` fail with a message naming the file (#1091); the OneDrive auth dialog shows errors and has an Open in browser button.
+> Obsidian 1.15 opens Settings in its own window. A theme rule such as `.modal { z-index: 1000 }` then hides every dialog opened from Settings; scope it with `body.is-popout-modal > .modal { z-index: auto; }`.
 >
 > Build: create `.env` from `.env.example.txt` with at least `ONEDRIVE_CLIENT_ID` and `ONEDRIVE_AUTHORITY=https://login.microsoftonline.com/common`, then `npm ci && npm run build`.
 > `package-lock.json` is committed because unpinned installs pull TypeScript 5.7+ and webpack 5.100+, which break the build.
