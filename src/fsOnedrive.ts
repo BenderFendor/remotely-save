@@ -7,7 +7,7 @@ import type {
   User,
 } from "@microsoft/microsoft-graph-types";
 import cloneDeep from "lodash/cloneDeep";
-import { request, requestUrl } from "obsidian";
+import { requestUrl } from "obsidian";
 import {
   COMMAND_CALLBACK_ONEDRIVE,
   DEFAULT_CONTENT_TYPE,
@@ -124,10 +124,12 @@ export const sendAuthReq = async (
   // https://docs.microsoft.com/en-us/azure/active-directory/develop/v2-oauth2-auth-code-flow
   // https://docs.microsoft.com/en-us/onedrive/developer/rest-api/getting-started/graph-oauth?view=odsp-graph-online#code-flow
   try {
-    const rsp1 = await request({
+    const rsp1 = await requestUrl({
       url: `${authority}/oauth2/v2.0/token`,
       method: "POST",
       contentType: "application/x-www-form-urlencoded",
+      // keep the JSON error body (e.g. invalid_grant) instead of throwing
+      throw: false,
       body: new URLSearchParams({
         tenant: "consumers",
         client_id: clientID,
@@ -139,7 +141,7 @@ export const sendAuthReq = async (
       }).toString(),
     });
 
-    const rsp2 = JSON.parse(rsp1);
+    const rsp2 = rsp1.json;
     // console.info(rsp2);
 
     if (rsp2.error !== undefined) {
@@ -160,10 +162,12 @@ export const sendRefreshTokenReq = async (
 ) => {
   // also use Obsidian request to bypass CORS issue.
   try {
-    const rsp1 = await request({
+    const rsp1 = await requestUrl({
       url: `${authority}/oauth2/v2.0/token`,
       method: "POST",
       contentType: "application/x-www-form-urlencoded",
+      // keep the JSON error body (e.g. invalid_grant) instead of throwing
+      throw: false,
       body: new URLSearchParams({
         tenant: "consumers",
         client_id: clientID,
@@ -173,7 +177,7 @@ export const sendRefreshTokenReq = async (
       }).toString(),
     });
 
-    const rsp2 = JSON.parse(rsp1);
+    const rsp2 = rsp1.json;
     // console.info(rsp2);
 
     if (rsp2.error !== undefined) {
@@ -645,49 +649,46 @@ export class FakeFsOnedrive extends FakeFs {
   async _getJson(pathFragOrig: string) {
     const theUrl = this._buildUrl(pathFragOrig);
     console.debug(`getJson, theUrl=${theUrl}`);
-    return JSON.parse(
-      await request({
-        url: theUrl,
-        method: "GET",
-        contentType: "application/json",
-        headers: {
-          Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-          "Cache-Control": "no-cache",
-        },
-      })
-    );
+    const rsp = await requestUrl({
+      url: theUrl,
+      method: "GET",
+      contentType: "application/json",
+      headers: {
+        Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
+        "Cache-Control": "no-cache",
+      },
+    });
+    return rsp.json;
   }
 
   async _postJson(pathFragOrig: string, payload: any) {
     const theUrl = this._buildUrl(pathFragOrig);
     console.debug(`postJson, theUrl=${theUrl}`);
-    return JSON.parse(
-      await request({
-        url: theUrl,
-        method: "POST",
-        contentType: "application/json",
-        body: JSON.stringify(payload),
-        headers: {
-          Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-        },
-      })
-    );
+    const rsp = await requestUrl({
+      url: theUrl,
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify(payload),
+      headers: {
+        Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
+      },
+    });
+    return rsp.json;
   }
 
   async _patchJson(pathFragOrig: string, payload: any) {
     const theUrl = this._buildUrl(pathFragOrig);
     console.debug(`patchJson, theUrl=${theUrl}`);
-    return JSON.parse(
-      await request({
-        url: theUrl,
-        method: "PATCH",
-        contentType: "application/json",
-        body: JSON.stringify(payload),
-        headers: {
-          Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-        },
-      })
-    );
+    const rsp = await requestUrl({
+      url: theUrl,
+      method: "PATCH",
+      contentType: "application/json",
+      body: JSON.stringify(payload),
+      headers: {
+        Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
+      },
+    });
+    return rsp.json;
   }
 
   async _deleteJson(pathFragOrig: string) {
