@@ -538,7 +538,7 @@ const ensembleMixedEnties = async (
  * Basically follow the sync algorithm of https://github.com/Jwink3101/syncrclone
  * Also deal with syncDirection which makes it more complicated
  */
-const getSyncPlanInplace = async (
+export const getSyncPlanInplace = async (
   mixedEntityMappings: Record<string, MixedEntity>,
   skipSizeLargerThan: number,
   conflictAction: ConflictActionType,
@@ -546,7 +546,8 @@ const getSyncPlanInplace = async (
   profiler: Profiler | undefined,
   settings: RemotelySavePluginSettings,
   triggerSource: SyncTriggerSourceType,
-  configDir: string
+  configDir: string,
+  remoteSkipsEmptyFiles = false
 ) => {
   profiler?.addIndent();
   profiler?.insert("getSyncPlanInplace: enter");
@@ -1102,7 +1103,15 @@ const getSyncPlanInplace = async (
           prevSync.sizeEnc === local.sizeEnc
         ) {
           // if A is in the previous list and UNMODIFIED, A has been deleted by B
-          if (
+          if (remoteSkipsEmptyFiles && local.size === 0) {
+            // an empty file was never uploaded (the remote rejects empty
+            // files and the upload was skipped), so its absence on the
+            // remote is not a deletion: keep the local file
+            mixedEntry.decisionBranch = 141;
+            mixedEntry.decision = "conflict_created_then_do_nothing";
+            mixedEntry.change = false;
+            keptFolder.add(getParentFolder(key));
+          } else if (
             syncDirection === "incremental_push_only" ||
             syncDirection === "incremental_push_and_delete_only"
           ) {
@@ -2024,7 +2033,8 @@ export async function syncer(
       profiler,
       settings,
       triggerSource,
-      configDir
+      configDir,
+      fsEncrypt.isPasswordEmpty() && !fsEncrypt.innerFs.allowEmptyFile()
     );
     console.debug(`mixedEntityMappings:`);
     console.debug(mixedEntityMappings); // for debugging

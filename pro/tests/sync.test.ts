@@ -1,5 +1,6 @@
 import { strict as assert } from "assert";
-import { checkIsSkipItemOrNotByName } from "../src/sync";
+import moment from "moment";
+import { checkIsSkipItemOrNotByName, getSyncPlanInplace } from "../src/sync";
 
 describe("Sync: checkIsSkipItemOrNotByName", () => {
   it("should be ok everywhere for empty config", async () => {
@@ -150,5 +151,38 @@ describe("Sync: checkIsSkipItemOrNotByName", () => {
       /* onlyAllowPaths */ ["xxx/yyy.md"]
     ).finalIsIgnored;
     assert.ok(isSkip);
+  });
+});
+
+describe("Sync: getSyncPlanInplace with empty files", () => {
+  // the planner formats times with Obsidian's global window.moment
+  before(() => {
+    (global as any).window = { moment };
+  });
+  after(() => {
+    (global as any).window = undefined;
+  });
+
+  // an empty note was "uploaded" in a previous run, but the remote rejects
+  // empty files, so the upload was skipped and the remote never got it
+  const plan = async (remoteSkipsEmptyFiles: boolean, size: number) => {
+    const entity = { key: "note.md", keyRaw: "note.md", mtimeCli: 1000, mtimeSvr: 1000, size, sizeRaw: size, sizeEnc: size };
+    const mappings: Record<string, any> = {
+      "note.md": { key: "note.md", local: { ...entity }, prevSync: { ...entity } },
+    };
+    await getSyncPlanInplace(mappings, -1, "keep_newer", "bidirectional", undefined, {} as any, "manual", ".obsidian", remoteSkipsEmptyFiles);
+    return mappings["note.md"].decision;
+  };
+
+  it("keeps an empty local file the remote never stored", async () => {
+    assert.equal(await plan(true, 0), "conflict_created_then_do_nothing");
+  });
+
+  it("still deletes a non-empty local file that was deleted remotely", async () => {
+    assert.equal(await plan(true, 5), "remote_is_deleted_thus_also_delete_local");
+  });
+
+  it("still deletes an empty local file when the remote stores empty files", async () => {
+    assert.equal(await plan(false, 0), "remote_is_deleted_thus_also_delete_local");
   });
 });
