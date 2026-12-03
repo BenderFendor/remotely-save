@@ -166,11 +166,33 @@ describe("Sync: getSyncPlanInplace with empty files", () => {
   // an empty note was "uploaded" in a previous run, but the remote rejects
   // empty files, so the upload was skipped and the remote never got it
   const plan = async (remoteSkipsEmptyFiles: boolean, size: number) => {
-    const entity = { key: "note.md", keyRaw: "note.md", mtimeCli: 1000, mtimeSvr: 1000, size, sizeRaw: size, sizeEnc: size };
-    const mappings: Record<string, any> = {
-      "note.md": { key: "note.md", local: { ...entity }, prevSync: { ...entity } },
+    const entity = {
+      key: "note.md",
+      keyRaw: "note.md",
+      mtimeCli: 1000,
+      mtimeSvr: 1000,
+      size,
+      sizeRaw: size,
+      sizeEnc: size,
     };
-    await getSyncPlanInplace(mappings, -1, "keep_newer", "bidirectional", undefined, {} as any, "manual", ".obsidian", remoteSkipsEmptyFiles);
+    const mappings: Record<string, any> = {
+      "note.md": {
+        key: "note.md",
+        local: { ...entity },
+        prevSync: { ...entity },
+      },
+    };
+    await getSyncPlanInplace(
+      mappings,
+      -1,
+      "keep_newer",
+      "bidirectional",
+      undefined,
+      {} as any,
+      "manual",
+      ".obsidian",
+      remoteSkipsEmptyFiles
+    );
     return mappings["note.md"].decision;
   };
 
@@ -179,10 +201,16 @@ describe("Sync: getSyncPlanInplace with empty files", () => {
   });
 
   it("still deletes a non-empty local file that was deleted remotely", async () => {
-    assert.equal(await plan(true, 5), "remote_is_deleted_thus_also_delete_local");
+    assert.equal(
+      await plan(true, 5),
+      "remote_is_deleted_thus_also_delete_local"
+    );
   });
 
   it("still deletes an empty local file when the remote stores empty files", async () => {
-    assert.equal(await plan(false, 0), "remote_is_deleted_thus_also_delete_local");
+    assert.equal(
+      await plan(false, 0),
+      "remote_is_deleted_thus_also_delete_local"
+    );
   });
 });

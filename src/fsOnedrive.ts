@@ -17,10 +17,17 @@ import {
   ONEDRIVE_CLIENT_ID,
   type OnedriveConfig,
 } from "./baseTypes";
-import { VALID_REQURL } from "./baseTypesObs";
 import { FakeFs } from "./fsAll";
-import { bufferToArrayBuffer } from "./misc";
+import { delay } from "./misc";
 import { computeAccessTokenExpiresAtTime } from "./oauthLogic";
+import {
+  MAX_GRAPH_RETRIES,
+  checkOnedriveName,
+  getHeader,
+  graphRequestError,
+  isRetryableStatus,
+  retryDelayMs,
+} from "./onedriveHttp";
 
 const SCOPES = ["User.Read", "Files.ReadWrite.AppFolder", "offline_access"];
 const REDIRECT_URI = `obsidian://${COMMAND_CALLBACK_ONEDRIVE}`;
@@ -646,102 +653,103 @@ export class FakeFsOnedrive extends FakeFs {
     return theUrl;
   }
 
-  async _getJson(pathFragOrig: string) {
+  /**
+   * Graph JSON call through requestUrl (no CORS issues), retrying
+   * throttled responses and throwing with Graph's message on failure.
+   */
+  async _jsonRequest(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    pathFragOrig: string,
+    payload?: any
+  ) {
     const theUrl = this._buildUrl(pathFragOrig);
-    console.debug(`getJson, theUrl=${theUrl}`);
-    const rsp = await requestUrl({
-      url: theUrl,
-      method: "GET",
-      contentType: "application/json",
-      headers: {
+    console.debug(`${method} json, theUrl=${theUrl}`);
+    for (let attempt = 0; ; attempt++) {
+      const headers: Record<string, string> = {
         Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-        "Cache-Control": "no-cache",
-      },
-    });
-    return rsp.json;
+      };
+      if (method === "GET") {
+        headers["Cache-Control"] = "no-cache";
+      }
+      const rsp = await requestUrl({
+        url: theUrl,
+        method: method,
+        contentType: "application/json",
+        body: payload === undefined ? undefined : JSON.stringify(payload),
+        headers: headers,
+        throw: false,
+      });
+      if (isRetryableStatus(rsp.status) && attempt < MAX_GRAPH_RETRIES) {
+        const wait = retryDelayMs(
+          getHeader(rsp.headers, "Retry-After"),
+          attempt
+        );
+        console.warn(
+          `${method} ${theUrl}: status ${rsp.status}, retry ${attempt + 1}/${MAX_GRAPH_RETRIES} in ${wait} ms`
+        );
+        await delay(wait);
+        continue;
+      }
+      if (rsp.status >= 400) {
+        throw graphRequestError(rsp.status, rsp.text);
+      }
+      return rsp.status === 204 || rsp.text === "" ? undefined : rsp.json;
+    }
+  }
+
+  /**
+   * Upload through fetch (requestUrl mangles binary bodies on Android),
+   * retrying throttled responses and failing loudly on errors, so a
+   * rejected upload is never recorded as synced.
+   */
+  async _fetchPut(
+    theUrl: string,
+    makeInit: () => Promise<RequestInit>
+  ): Promise<DriveItem | UploadSession> {
+    for (let attempt = 0; ; attempt++) {
+      const res = await fetch(theUrl, await makeInit());
+      if (isRetryableStatus(res.status) && attempt < MAX_GRAPH_RETRIES) {
+        const wait = retryDelayMs(res.headers.get("Retry-After"), attempt);
+        console.warn(
+          `PUT ${theUrl}: status ${res.status}, retry ${attempt + 1}/${MAX_GRAPH_RETRIES} in ${wait} ms`
+        );
+        await delay(wait);
+        continue;
+      }
+      if (!res.ok) {
+        throw graphRequestError(res.status, await res.text());
+      }
+      return (await res.json()) as DriveItem | UploadSession;
+    }
+  }
+
+  async _getJson(pathFragOrig: string) {
+    return await this._jsonRequest("GET", pathFragOrig);
   }
 
   async _postJson(pathFragOrig: string, payload: any) {
-    const theUrl = this._buildUrl(pathFragOrig);
-    console.debug(`postJson, theUrl=${theUrl}`);
-    const rsp = await requestUrl({
-      url: theUrl,
-      method: "POST",
-      contentType: "application/json",
-      body: JSON.stringify(payload),
-      headers: {
-        Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-      },
-    });
-    return rsp.json;
+    return await this._jsonRequest("POST", pathFragOrig, payload);
   }
 
   async _patchJson(pathFragOrig: string, payload: any) {
-    const theUrl = this._buildUrl(pathFragOrig);
-    console.debug(`patchJson, theUrl=${theUrl}`);
-    const rsp = await requestUrl({
-      url: theUrl,
-      method: "PATCH",
-      contentType: "application/json",
-      body: JSON.stringify(payload),
-      headers: {
-        Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-      },
-    });
-    return rsp.json;
+    return await this._jsonRequest("PATCH", pathFragOrig, payload);
   }
 
   async _deleteJson(pathFragOrig: string) {
-    const theUrl = this._buildUrl(pathFragOrig);
-    console.debug(`deleteJson, theUrl=${theUrl}`);
-    if (VALID_REQURL) {
-      await requestUrl({
-        url: theUrl,
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-        },
-      });
-    } else {
-      await fetch(theUrl, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-        },
-      });
-    }
+    await this._jsonRequest("DELETE", pathFragOrig);
   }
 
   async _putArrayBuffer(pathFragOrig: string, payload: ArrayBuffer) {
     const theUrl = this._buildUrl(pathFragOrig);
     console.debug(`putArrayBuffer, theUrl=${theUrl}`);
-    // TODO:
-    // 20220401: On Android, requestUrl has issue that text becomes base64.
-    // Use fetch everywhere instead!
-    // biome-ignore lint/correctness/noConstantCondition: hard code
-    if (false /*VALID_REQURL*/) {
-      const res = await requestUrl({
-        url: theUrl,
-        method: "PUT",
-        body: payload,
-        contentType: DEFAULT_CONTENT_TYPE,
-        headers: {
-          "Content-Type": DEFAULT_CONTENT_TYPE,
-          Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-        },
-      });
-      return res.json as DriveItem | UploadSession;
-    } else {
-      const res = await fetch(theUrl, {
-        method: "PUT",
-        body: payload,
-        headers: {
-          "Content-Type": DEFAULT_CONTENT_TYPE,
-          Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
-        },
-      });
-      return (await res.json()) as DriveItem | UploadSession;
-    }
+    return await this._fetchPut(theUrl, async () => ({
+      method: "PUT",
+      body: payload,
+      headers: {
+        "Content-Type": DEFAULT_CONTENT_TYPE,
+        Authorization: `Bearer ${await this.authGetter.getAccessToken()}`,
+      },
+    }));
   }
 
   /**
@@ -765,37 +773,17 @@ export class FakeFsOnedrive extends FakeFs {
         rangeEnd - 1
       }, len=${rangeEnd - rangeStart}, size=${size}`
     );
-    // NO AUTH HEADER here!
-    // TODO:
-    // 20220401: On Android, requestUrl has issue that text becomes base64.
-    // Use fetch everywhere instead!
-    // biome-ignore lint/correctness/noConstantCondition: hard code
-    if (false /*VALID_REQURL*/) {
-      const res = await requestUrl({
-        url: theUrl,
-        method: "PUT",
-        body: bufferToArrayBuffer(payload.subarray(rangeStart, rangeEnd)),
-        contentType: DEFAULT_CONTENT_TYPE,
-        headers: {
-          // no "Content-Length" allowed here
-          "Content-Range": `bytes ${rangeStart}-${rangeEnd - 1}/${size}`,
-          /* "Cache-Control": "no-cache", not allowed here!!! */
-        },
-      });
-      return res.json as DriveItem | UploadSession;
-    } else {
-      const res = await fetch(theUrl, {
-        method: "PUT",
-        body: payload.subarray(rangeStart, rangeEnd),
-        headers: {
-          "Content-Length": `${rangeEnd - rangeStart}`,
-          "Content-Range": `bytes ${rangeStart}-${rangeEnd - 1}/${size}`,
-          "Content-Type": DEFAULT_CONTENT_TYPE,
-          /* "Cache-Control": "no-cache", not allowed here!!! */
-        },
-      });
-      return (await res.json()) as DriveItem | UploadSession;
-    }
+    // NO AUTH HEADER here: the upload session URL is pre-authenticated
+    return await this._fetchPut(theUrl, async () => ({
+      method: "PUT",
+      body: payload.subarray(rangeStart, rangeEnd),
+      headers: {
+        "Content-Length": `${rangeEnd - rangeStart}`,
+        "Content-Range": `bytes ${rangeStart}-${rangeEnd - 1}/${size}`,
+        "Content-Type": DEFAULT_CONTENT_TYPE,
+        /* "Cache-Control": "no-cache", not allowed here!!! */
+      },
+    }));
   }
 
   /**
@@ -879,6 +867,10 @@ export class FakeFsOnedrive extends FakeFs {
     if (!key.endsWith("/")) {
       throw Error(`you should not call mkdir on ${key}`);
     }
+    const nameError = checkOnedriveName(key);
+    if (nameError !== undefined) {
+      throw Error(nameError);
+    }
     await this._init();
     const uploadFolder = getOnedrivePath(key, this.remoteBaseDir);
     console.debug(`mkdir uploadFolder=${uploadFolder}`);
@@ -927,6 +919,10 @@ export class FakeFsOnedrive extends FakeFs {
   ): Promise<Entity> {
     if (key.endsWith("/")) {
       throw Error(`you should not call writeFile on ${key}`);
+    }
+    const nameError = checkOnedriveName(key);
+    if (nameError !== undefined) {
+      throw Error(nameError);
     }
     await this._init();
     const uploadFile = getOnedrivePath(key, this.remoteBaseDir);
@@ -982,9 +978,9 @@ export class FakeFsOnedrive extends FakeFs {
     if (content.byteLength < DIRECT_UPLOAD_MAX_SIZE) {
       // directly using put!
       await this._putArrayBuffer(
-        `${key}:/content?${new URLSearchParams({
-          "@microsoft.graph.conflictBehavior": "replace",
-        })}`,
+        // literal, not URLSearchParams: _buildUrl runs encodeURI over the
+        // whole string, which turned "%40" into "%2540"
+        `${key}:/content?@microsoft.graph.conflictBehavior=replace`,
         content
       );
       if (mtime !== 0 && ctime !== 0) {
@@ -1063,35 +1059,25 @@ export class FakeFsOnedrive extends FakeFs {
       `${key}?$select=@microsoft.graph.downloadUrl`
     );
     const downloadUrl: string = rsp["@microsoft.graph.downloadUrl"];
-    // biome-ignore lint/correctness/noConstantCondition: <explanation>
-    if (false /*VALID_REQURL*/) {
-      const content = (
+    let res: Response;
+    try {
+      // cannot set no-cache here, will have cors error
+      res = await fetch(downloadUrl, { cache: "no-store" });
+    } catch (e) {
+      // so strange, sometimes (!!!) fetch is blocked by CORS;
+      // requestUrl bypasses it and throws on HTTP errors itself
+      return (
         await requestUrl({
           url: downloadUrl,
           headers: { "Cache-Control": "no-cache" },
         })
       ).arrayBuffer;
-      return content;
-    } else {
-      // so strange, sometimes (!!!)
-      // we cannot download the file because of CORS
-      try {
-        // cannot set no-cache here, will have cors error
-        const content = await (
-          await fetch(downloadUrl, { cache: "no-store" })
-        ).arrayBuffer();
-        return content;
-      } catch (e) {
-        // let's try again to bypass the CORS
-        const content = (
-          await requestUrl({
-            url: downloadUrl,
-            headers: { "Cache-Control": "no-cache" },
-          })
-        ).arrayBuffer;
-        return content;
-      }
     }
+    // without this check an error page would be saved as the file content
+    if (!res.ok) {
+      throw graphRequestError(res.status, await res.text());
+    }
+    return await res.arrayBuffer();
   }
 
   async rename(key1: string, key2: string): Promise<void> {
