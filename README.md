@@ -1,5 +1,12 @@
 # Remotely Save
 
+> **Fork note.** This fork carries OneDrive (personal, App Folder) fixes on top of upstream 0.5.25, which has had no release since 2024:
+> upstream PR #1186 (auth callback routing, surfaced errors, token lifetime, first-connect 400) and `request()` to `requestUrl()` for OneDrive (upstream #1170).
+>
+> Build: create `.env` from `.env.example.txt` with at least `ONEDRIVE_CLIENT_ID` and `ONEDRIVE_AUTHORITY=https://login.microsoftonline.com/common`, then `npm ci && npm run build`.
+> `package-lock.json` is committed because unpinned installs pull TypeScript 5.7+ and webpack 5.100+, which break the build.
+> Install: copy `main.js`, `manifest.json` and `styles.css` into `<vault>/.obsidian/plugins/remotely-save/`, or add this repository in the BRAT plugin.
+
 English | [中文](./README.zh-cn.md)
 
 This is yet another unofficial sync plugin for Obsidian. If you like it or find it useful, please consider give it a [star ![GitHub Repo stars](https://img.shields.io/github/stars/fyears/remotely-save?style=social)](https://github.com/fyears/remotely-save) on Github.
