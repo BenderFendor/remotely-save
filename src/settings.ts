@@ -556,12 +556,6 @@ export class OnedriveAuthModal extends Modal {
   async onOpen() {
     const { contentEl } = this;
 
-    const { authUrl, verifier } = await getAuthUrlAndVerifierOnedrive(
-      this.plugin.settings.onedrive.clientID,
-      this.plugin.settings.onedrive.authority
-    );
-    this.plugin.oauth2Info.verifier = verifier;
-
     const t = (x: TransItemType, vars?: any) => {
       return this.plugin.i18n.t(x, vars);
     };
@@ -582,7 +576,38 @@ export class OnedriveAuthModal extends Modal {
           });
         });
     }
+
+    // build the link after the text is shown, so a failure is visible
+    // in the modal instead of leaving it blank
+    let authUrl: string;
+    try {
+      const res = await getAuthUrlAndVerifierOnedrive(
+        this.plugin.settings.onedrive.clientID,
+        this.plugin.settings.onedrive.authority
+      );
+      authUrl = res.authUrl;
+      this.plugin.oauth2Info.verifier = res.verifier;
+    } catch (e) {
+      console.error(e);
+      const msg = t("modal_onedriveauth_urlfail", { error: `${e}` });
+      contentEl.createEl("p", { text: msg });
+      new Notice(msg, 10000);
+      return;
+    }
+
     const div2 = contentEl.createDiv();
+    div2.createEl(
+      "button",
+      {
+        text: t("modal_onedriveauth_openbutton"),
+        cls: "mod-cta",
+      },
+      (el) => {
+        el.onclick = () => {
+          window.open(authUrl);
+        };
+      }
+    );
     div2.createEl(
       "button",
       {
